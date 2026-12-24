@@ -1,3 +1,8 @@
+node_modules/
 .env
-.env.example
-node_modules
+.env.*
+!.env.example
+uploads/*
+!uploads/.gitkeep
+*.log
+.DS_Store
