@@ -5,7 +5,7 @@ const path = require('path');
 const { protect } = require('../middleware/auth');
 const upload = require('../middleware/upload');
 const rateLimit = require('../middleware/rateLimit');
-const { getBugs, createBug, getBug, updateBug, deleteBug, restoreBug, getBugActivity, importBugs, downloadTemplate } = require('../controllers/bugController');
+const { getBugs, createBug, getBug, updateBug, deleteBug, restoreBug, getBugActivity, bulkUpdateBugs, exportBugs, importBugs, downloadTemplate } = require('../controllers/bugController');
 const { getComments, addComment } = require('../controllers/commentController');
 
 // Memory storage multer for Excel imports (no disk write needed).
@@ -33,9 +33,12 @@ const importLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20 });
 router.use(protect);
 
 router.route('/').get(getBugs).post(upload.array('screenshots', 5), createBug);
+// Literal routes before /:id so 'bulk'/'export' are never treated as bug ids.
+router.patch('/bulk', bulkUpdateBugs);
+router.get('/export', exportBugs);
 router.get('/import/template', downloadTemplate);
 router.post('/import', importLimiter, xlsxUpload.single('file'), importBugs);
-router.route('/:id').get(getBug).put(updateBug).delete(deleteBug);
+router.route('/:id').get(getBug).put(updateBug).patch(updateBug).delete(deleteBug);
 router.put('/:id/restore', restoreBug);
 router.get('/:id/activity', getBugActivity);
 router.get('/:bugId/comments', getComments);

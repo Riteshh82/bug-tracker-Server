@@ -4,6 +4,6 @@ const { protect } = require('../middleware/auth');
 const { updateComment, deleteComment } = require('../controllers/commentController');
 
 router.use(protect);
-router.route('/:id').put(updateComment).delete(deleteComment);
+router.route('/:id').put(updateComment).patch(updateComment).delete(deleteComment);
 
 module.exports = router;

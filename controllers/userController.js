@@ -1,6 +1,7 @@
 const User = require('../models/User');
 const { normalizeEmail, isPlainQueryValue } = require('../utils/helpers');
-const { getAccessibleProject, notFound, badRequest } = require('../utils/access');
+const { getProjectAccess, ensureMemberRecords, notFound, badRequest } = require('../utils/access');
+const { LEGACY_MEMBER_ROLE } = require('../utils/permissions');
 
 const MINIMAL_FIELDS = 'name email role avatar';
 
@@ -16,11 +17,21 @@ const getUsers = async (req, res, next) => {
     }
 
     if (projectId) {
-      const project = await getAccessibleProject(projectId, req.user._id);
-      if (!project) return notFound(res, 'Project not found');
+      const access = await getProjectAccess(projectId, req.user._id);
+      if (!access) return notFound(res, 'Project not found');
+      const { project } = access;
+      const records = await ensureMemberRecords(project);
+      const roleByUser = new Map(records.map((r) => [String(r.user), r.role]));
       const ids = [project.owner, ...(project.members || [])];
       const users = await User.find({ _id: { $in: ids }, isActive: true }).select(MINIMAL_FIELDS);
-      return res.json({ success: true, users });
+      const withProjectRole = users.map((user) => ({
+        ...user.toObject(),
+        projectRole:
+          String(user._id) === String(project.owner)
+            ? 'owner'
+            : roleByUser.get(String(user._id)) || LEGACY_MEMBER_ROLE,
+      }));
+      return res.json({ success: true, users: withProjectRole, myRole: access.role, permissions: access.permissions });
     }
 
     if (search) {

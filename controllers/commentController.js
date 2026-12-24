@@ -4,7 +4,9 @@ const User = require('../models/User');
 const { getAccessibleBug } = require('./bugController');
 const { notify } = require('../utils/notify');
 const { parsePagination, isValidObjectId } = require('../utils/helpers');
-const { isProjectParticipant, sameId, notFound, badRequest } = require('../utils/access');
+const { isParticipantAsync, sameId, notFound, badRequest, forbidden } = require('../utils/access');
+const { hasPermission, canEditComment } = require('../utils/permissions');
+const { recordAudit } = require('../utils/audit');
 
 const validContent = (content) =>
   typeof content === 'string' && content.trim().length > 0 && content.length <= 5000;
@@ -33,7 +35,10 @@ const addComment = async (req, res, next) => {
   try {
     const found = await getAccessibleBug(req.params.bugId, req.user._id);
     if (!found || found.bug.isDeleted) return notFound(res, 'Bug not found');
-    const { bug, project } = found;
+    const { bug, project, role } = found;
+    if (!hasPermission(role, 'comment.create')) {
+      return forbidden(res, 'Viewers cannot comment');
+    }
 
     if (!validContent(req.body.content)) {
       return badRequest(res, 'Comment content is required (max 5000 characters)');
@@ -46,8 +51,13 @@ const addComment = async (req, res, next) => {
         return badRequest(res, 'Invalid mentions');
       }
       const ids = [...new Set(req.body.mentions.map((m) => String(m)))];
-      if (ids.some((id) => !isValidObjectId(id) || !isProjectParticipant(project, id))) {
+      if (ids.some((id) => !isValidObjectId(id))) {
         return badRequest(res, 'Mentions must be project members');
+      }
+      for (const id of ids) {
+        if (!(await isParticipantAsync(project, id))) {
+          return badRequest(res, 'Mentions must be project members');
+        }
       }
       const active = await User.find({ _id: { $in: ids }, isActive: true }).select('_id');
       mentions = active.map((u) => u._id);
@@ -60,6 +70,11 @@ const addComment = async (req, res, next) => {
       mentions,
     });
 
+    await recordAudit({
+      project, actor: req.user, action: 'comment.created',
+      entityType: 'Comment', entityId: comment._id,
+      metadata: { bugId: bug.bugId },
+    });
     await ActivityLog.create({
       entity: 'Comment',
       entityId: comment._id,
@@ -70,14 +85,18 @@ const addComment = async (req, res, next) => {
 
     for (const userId of mentions) {
       if (!sameId(userId, req.user._id)) {
-        await notify(req, {
-          recipient: userId,
-          sender: req.user._id,
-          type: 'mentioned',
-          message: `${req.user.name} mentioned you in bug ${bug.bugId}`,
-          entityType: 'Bug',
-          entityId: bug._id,
-        });
+        try {
+          await notify(req, {
+            recipient: userId,
+            sender: req.user._id,
+            type: 'mentioned',
+            message: `${req.user.name} mentioned you in bug ${bug.bugId}`,
+            entityType: 'Bug',
+            entityId: bug._id,
+          });
+        } catch (err) {
+          console.error('Notification failed:', err.message);
+        }
       }
     }
 
@@ -88,13 +107,18 @@ const addComment = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-/** Load a comment only when the caller authored it and can still access its bug. */
-const getOwnComment = async (req) => {
+/**
+ * Load a comment when the caller can access its bug. Returns
+ * { comment, bug, project, role } or null (404: missing or non-member).
+ * Edit/delete permission (author or owner/admin) is checked by callers so
+ * a member without permission gets 403 rather than 404.
+ */
+const getAccessibleComment = async (req) => {
   if (!isValidObjectId(String(req.params.id || ''))) return null;
-  const comment = await Comment.findOne({ _id: req.params.id, author: req.user._id });
+  const comment = await Comment.findById(req.params.id);
   if (!comment) return null;
   const found = await getAccessibleBug(comment.bug, req.user._id);
-  return found ? comment : null;
+  return found ? { comment, ...found } : null;
 };
 
 const updateComment = async (req, res, next) => {
@@ -102,12 +126,20 @@ const updateComment = async (req, res, next) => {
     if (!validContent(req.body.content)) {
       return badRequest(res, 'Comment content is required (max 5000 characters)');
     }
-    const comment = await getOwnComment(req);
-    if (!comment) return notFound(res, 'Comment not found');
-    comment.content = req.body.content.trim();
-    comment.isEdited = true;
-    await comment.save();
-    const populated = await Comment.findById(comment._id)
+    const found = await getAccessibleComment(req);
+    if (!found) return notFound(res, 'Comment not found');
+    if (!canEditComment(found.role, sameId(found.comment.author, req.user._id))) {
+      return forbidden(res, 'Only the comment author, project owner or an admin can edit this comment');
+    }
+    found.comment.content = req.body.content.trim();
+    found.comment.isEdited = true;
+    await found.comment.save();
+    await recordAudit({
+      project: found.project, actor: req.user, action: 'comment.updated',
+      entityType: 'Comment', entityId: found.comment._id,
+      metadata: { bugId: found.bug.bugId },
+    });
+    const populated = await Comment.findById(found.comment._id)
       .populate('author', 'name email avatar')
       .populate('mentions', 'name email');
     res.json({ success: true, comment: populated });
@@ -116,9 +148,17 @@ const updateComment = async (req, res, next) => {
 
 const deleteComment = async (req, res, next) => {
   try {
-    const comment = await getOwnComment(req);
-    if (!comment) return notFound(res, 'Comment not found');
-    await comment.deleteOne();
+    const found = await getAccessibleComment(req);
+    if (!found) return notFound(res, 'Comment not found');
+    if (!canEditComment(found.role, sameId(found.comment.author, req.user._id))) {
+      return forbidden(res, 'Only the comment author, project owner or an admin can delete this comment');
+    }
+    await found.comment.deleteOne();
+    await recordAudit({
+      project: found.project, actor: req.user, action: 'comment.deleted',
+      entityType: 'Comment', entityId: found.comment._id,
+      metadata: { bugId: found.bug.bugId },
+    });
     res.json({ success: true, message: 'Comment deleted' });
   } catch (err) { next(err); }
 };
