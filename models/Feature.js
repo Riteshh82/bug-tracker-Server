@@ -8,4 +8,7 @@ const featureSchema = new mongoose.Schema({
   isDeleted: { type: Boolean, default: false },
 }, { timestamps: true });
 
+featureSchema.index({ module: 1, isDeleted: 1 });
+featureSchema.index({ project: 1, isDeleted: 1 });
+
 module.exports = mongoose.model('Feature', featureSchema);

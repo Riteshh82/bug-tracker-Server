@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const Counter = require('./Counter');
 
 const bugSchema = new mongoose.Schema({
   bugId: { type: String, unique: true },
@@ -42,24 +43,44 @@ const bugSchema = new mongoose.Schema({
   ],
 }, { timestamps: true });
 
-// Race-condition-safe bugId using findOneAndUpdate on a counter doc
-// We use a simple padded counter based on createdAt ordering as fallback
+bugSchema.index({ project: 1, isDeleted: 1, status: 1, createdAt: -1 });
+bugSchema.index({ project: 1, isDeleted: 1, priority: 1 });
+bugSchema.index({ assignedTo: 1, isDeleted: 1 });
+bugSchema.index({ module: 1, isDeleted: 1 });
+bugSchema.index({ feature: 1, isDeleted: 1 });
+
+// Atomic bugId via a Counter document ($inc is a single atomic operation, so
+// concurrent creates can never receive the same number). On first use the
+// counter is seeded above the highest existing BUG-<n> so pre-existing data
+// cannot collide with new ids.
 bugSchema.pre('save', async function (next) {
-  if (!this.bugId) {
-    // Use a retry loop in case of duplicate key on concurrent inserts
-    let attempts = 0;
-    while (attempts < 5) {
+  if (this.bugId) return next();
+  try {
+    let counter = await Counter.findById('bugId');
+    if (!counter) {
+      const [last] = await mongoose.model('Bug').aggregate([
+        { $match: { bugId: /^BUG-\d+$/ } },
+        { $project: { num: { $toInt: { $substrCP: ['$bugId', 4, 20] } } } },
+        { $sort: { num: -1 } },
+        { $limit: 1 },
+      ]);
+      const seed = last ? last.num : 0;
       try {
-        const count = await mongoose.model('Bug').countDocuments({});
-        this.bugId = `BUG-${String(count + 1 + attempts).padStart(3, '0')}`;
-        break;
-      } catch (e) {
-        attempts++;
-        if (attempts >= 5) return next(e);
+        counter = await Counter.create({ _id: 'bugId', seq: seed });
+      } catch (err) {
+        if (err.code !== 11000) throw err; // another create seeded it first
       }
     }
+    const updated = await Counter.findByIdAndUpdate(
+      'bugId',
+      { $inc: { seq: 1 } },
+      { new: true, upsert: true }
+    );
+    this.bugId = `BUG-${String(updated.seq).padStart(3, '0')}`;
+    next();
+  } catch (err) {
+    next(err);
   }
-  next();
 });
 
 module.exports = mongoose.model('Bug', bugSchema);

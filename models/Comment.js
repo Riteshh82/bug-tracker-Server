@@ -8,4 +8,6 @@ const commentSchema = new mongoose.Schema({
   isEdited: { type: Boolean, default: false },
 }, { timestamps: true });
 
+commentSchema.index({ bug: 1, createdAt: 1 });
+
 module.exports = mongoose.model('Comment', commentSchema);

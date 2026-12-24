@@ -7,4 +7,6 @@ const moduleSchema = new mongoose.Schema({
   isDeleted: { type: Boolean, default: false },
 }, { timestamps: true });
 
+moduleSchema.index({ project: 1, isDeleted: 1 });
+
 module.exports = mongoose.model('Module', moduleSchema);
