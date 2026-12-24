@@ -51,7 +51,7 @@ const populateBug = (query) =>
   query
     .populate('assignedTo', 'name email avatar')
     .populate('createdBy', 'name email avatar')
-    .populate('project', 'name')
+    .populate('project', 'name owner')
     .populate('module', 'name')
     .populate('feature', 'name')
     .populate('watchers', 'name email avatar');
@@ -322,7 +322,7 @@ const getBugs = async (req, res, next) => {
       bugs = await Bug.populate(result.data, [
         { path: 'assignedTo', select: 'name email avatar' },
         { path: 'createdBy', select: 'name email avatar' },
-        { path: 'project', select: 'name' },
+        { path: 'project', select: 'name owner' },
         { path: 'module', select: 'name' },
         { path: 'feature', select: 'name' },
         { path: 'watchers', select: 'name email avatar' },
@@ -595,6 +595,25 @@ const deleteBug = async (req, res, next) => {
       metadata: { bugId: found.bug.bugId, title: found.bug.title },
     });
     res.json({ success: true, message: 'Bug moved to trash' });
+  } catch (err) { next(err); }
+};
+
+/** Permanently delete a trashed bug. Owner/admin only; audit metadata kept. */
+const permanentlyDeleteBug = async (req, res, next) => {
+  try {
+    const found = await getAccessibleBug(req.params.id, req.user._id);
+    if (!found || !found.bug.isDeleted) return notFound(res, 'Bug not found in trash');
+    if (!['owner', 'admin'].includes(found.role)) {
+      return forbidden(res, 'Only the project owner or an admin can permanently delete a bug');
+    }
+    const { bugId, title } = found.bug;
+    await Bug.deleteOne({ _id: found.bug._id });
+    await recordAudit({
+      project: found.project, actor: req.user, action: 'bug.permanently_deleted',
+      entityType: 'Bug', entityId: found.bug._id,
+      metadata: { bugId, title },
+    });
+    res.json({ success: true, message: 'Bug permanently deleted' });
   } catch (err) { next(err); }
 };
 
@@ -993,6 +1012,7 @@ module.exports = {
   updateBug,
   deleteBug,
   restoreBug,
+  permanentlyDeleteBug,
   getBugActivity,
   bulkUpdateBugs,
   exportBugs,

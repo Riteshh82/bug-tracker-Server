@@ -44,10 +44,14 @@ const getAnalytics = async (req, res, next) => {
       else baseMatch.project = { $in: [] };
     }
 
+    const now = new Date();
+    const inSevenDays = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+    const openStatuses = { $nin: ['Verified', 'Closed'] };
     const [
       totalBugs, openBugs, closedBugs, resolvedBugs, reopenedBugs,
       fixedBugs, readyForRetestBugs, verifiedBugs,
-      assignedBugs, unassignedBugs, byPriority, byStatus, byType, bySeverity,
+      assignedBugs, unassignedBugs, overdueBugs, dueSoonBugs,
+      byPriority, byStatus, byType, bySeverity,
     ] = await Promise.all([
       Bug.countDocuments(baseMatch),
       Bug.countDocuments({ ...baseMatch, status: 'Open' }),
@@ -59,6 +63,8 @@ const getAnalytics = async (req, res, next) => {
       Bug.countDocuments({ ...baseMatch, status: 'Verified' }),
       Bug.countDocuments({ ...baseMatch, assignedTo: { $ne: null } }),
       Bug.countDocuments({ ...baseMatch, assignedTo: null }),
+      Bug.countDocuments({ ...baseMatch, status: openStatuses, dueDate: { $ne: null, $lt: now } }),
+      Bug.countDocuments({ ...baseMatch, status: openStatuses, dueDate: { $gte: now, $lte: inSevenDays } }),
       Bug.aggregate([{ $match: baseMatch }, { $group: { _id: '$priority', count: { $sum: 1 } } }]),
       Bug.aggregate([{ $match: baseMatch }, { $group: { _id: '$status', count: { $sum: 1 } } }]),
       Bug.aggregate([{ $match: baseMatch }, { $group: { _id: '$type', count: { $sum: 1 } } }]),
@@ -98,7 +104,7 @@ const getAnalytics = async (req, res, next) => {
       stats: {
         totalBugs, openBugs, closedBugs, resolvedBugs, reopenedBugs,
         fixedBugs, readyForRetestBugs, verifiedBugs,
-        assignedBugs, unassignedBugs,
+        assignedBugs, unassignedBugs, overdueBugs, dueSoonBugs,
       },
       byPriority,
       byStatus,
