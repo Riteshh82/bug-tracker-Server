@@ -1,5 +1,6 @@
 'use strict';
 
+const mongoose = require('mongoose');
 const Project = require('../models/Project');
 const ProjectMember = require('../models/ProjectMember');
 const { isValidObjectId } = require('./helpers');
@@ -121,10 +122,21 @@ const getUserProjectRoles = async (userId) => {
   return roles;
 };
 
-/** Ids of every non-deleted project the user owns or belongs to. */
+/**
+ * Cast id-like values to ObjectIds, dropping anything invalid.
+ * Aggregation pipelines are NOT cast by Mongoose, so string ids in a
+ * $match silently match nothing (dashboard charts rendered empty while
+ * countDocuments stats, which are cast, looked healthy).
+ */
+const toObjectIds = (ids) =>
+  (ids || [])
+    .filter((id) => isValidObjectId(String(idOf(id) || '')))
+    .map((id) => new mongoose.Types.ObjectId(String(idOf(id))));
+
+/** ObjectIds of every non-deleted project the user owns or belongs to. */
 const getUserProjectIds = async (userId) => {
   const roles = await getUserProjectRoles(userId);
-  return [...roles.keys()];
+  return toObjectIds([...roles.keys()]);
 };
 
 /**
@@ -204,6 +216,7 @@ module.exports = {
   getAccessibleProject,
   getUserProjectIds,
   getUserProjectRoles,
+  toObjectIds,
   ensureMemberRecords,
   isProjectParticipant,
   isParticipantAsync,
