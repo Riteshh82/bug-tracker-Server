@@ -20,9 +20,22 @@ const bugSchema = new mongoose.Schema({
   },
   status: {
     type: String,
-    enum: ['Open', 'Assigned', 'In Progress', 'Resolved', 'Closed', 'Reopened'],
+    enum: ['Open', 'Assigned', 'In Progress', 'Fixed', 'Ready for Retest', 'Verified', 'Resolved', 'Closed', 'Reopened'],
     default: 'Open',
   },
+  severity: {
+    type: String,
+    enum: ['Critical', 'Major', 'Minor', 'Trivial'],
+    default: 'Major',
+  },
+  environment: {
+    type: String,
+    enum: ['Production', 'Staging', 'QA', 'Development', 'Local', 'Other'],
+    default: 'QA',
+  },
+  buildVersion: { type: String, default: '', trim: true, maxlength: 100 },
+  dueDate: { type: Date, default: null },
+  watchers: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
   assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   project:   { type: mongoose.Schema.Types.ObjectId, ref: 'Project', required: true },
@@ -48,6 +61,10 @@ bugSchema.index({ project: 1, isDeleted: 1, priority: 1 });
 bugSchema.index({ assignedTo: 1, isDeleted: 1 });
 bugSchema.index({ module: 1, isDeleted: 1 });
 bugSchema.index({ feature: 1, isDeleted: 1 });
+bugSchema.index({ project: 1, isDeleted: 1, severity: 1 });
+bugSchema.index({ project: 1, isDeleted: 1, environment: 1 });
+bugSchema.index({ project: 1, isDeleted: 1, dueDate: 1 });
+bugSchema.index({ watchers: 1, isDeleted: 1 });
 
 // Atomic bugId via a Counter document ($inc is a single atomic operation, so
 // concurrent creates can never receive the same number). On first use the

@@ -5,6 +5,6 @@ const { getFeatures, createFeature, updateFeature, deleteFeature } = require('..
 
 router.use(protect);
 router.route('/').get(getFeatures).post(createFeature);
-router.route('/:id').put(updateFeature).delete(deleteFeature);
+router.route('/:id').put(updateFeature).patch(updateFeature).delete(deleteFeature);
 
 module.exports = router;
